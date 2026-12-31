@@ -2,14 +2,18 @@
 (() => {
   const config = JSON.parse(document.currentScript.dataset.engine);
   const local = ['127.0.0.1','localhost'].includes(location.hostname);
-  let endpoint = '';
-  try {
-    const url = new URL(window.BOGGED_RELAY || (local ? 'http://127.0.0.1:8787' : ''));
-    if (['https:', 'wss:'].includes(url.protocol) || (local && ['127.0.0.1','localhost'].includes(url.hostname) && ['http:','ws:'].includes(url.protocol))) {
-      endpoint = url.origin.replace(/^http/, 'ws');
-    }
-  } catch { /* Single-player is always available, even with no relay. */ }
-  window.boggedRooms = {endpoint};
+  function socketOrigin(value) {
+    try {
+      const url = new URL(value);
+      if (['https:', 'wss:'].includes(url.protocol) || (local && ['127.0.0.1','localhost'].includes(url.hostname) && ['http:','ws:'].includes(url.protocol))) {
+        return url.origin.replace(/^http/, 'ws');
+      }
+    } catch { /* The game has a built-in production endpoint. */ }
+    return '';
+  }
+  const endpoint = socketOrigin(window.BOGGED_RELAY || (local ? 'http://127.0.0.1:8787' : ''));
+  window.boggedRooms = {endpoint, backup:socketOrigin(window.BOGGED_RELAY_BACKUP)};
+  const revision = document.currentScript.dataset.revision;
   const canvas = document.querySelector('canvas'), stage = document.querySelector('main');
   const sheet = document.querySelector('#sheet'), progress = document.querySelector('progress');
   const rotate = document.querySelector('#rotate');
@@ -33,8 +37,12 @@
   async function boot() {
     const missing = Engine.getMissingFeatures({threads:false});
     if (missing.length) throw new Error(missing.join(', '));
-    const engine = new Engine(config);
-    await engine.startGame({canvas,onProgress(loaded,total){if(total>0) progress.value = loaded / total * 100;}});
+    const pack = config.executable + '.pck';
+    const source = revision ? pack + '?v=' + revision : pack;
+    config.fileSizes[source] = config.fileSizes[pack];
+    const engine = new Engine({...config,canvas,onProgress(loaded,total){if(total>0) progress.value = loaded / total * 100;}});
+    await Promise.all([engine.init(config.executable), engine.preloadFile(source,pack)]);
+    await engine.start({args:['--main-pack',pack,...config.args]});
     sheet.remove(); fit(); canvas.style.opacity = 1; canvas.focus({preventScroll:true});
   }
   boot().catch(e => {
